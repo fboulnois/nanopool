@@ -15,10 +15,10 @@ license = "MIT"
 uuid = [ "tokio-postgres/with-uuid-1", "dep:uuid" ]
 
 [dependencies]
-tokio = { version = "1.48", features = [ "io-util", "rt", "sync" ] }
+tokio = { version = "1.55", features = [ "io-util", "rt", "sync" ] }
 tokio-native-tls = "0.3"
 tokio-postgres = "0.7"
 uuid = { version = "1.26", optional = true }
 
 [dev-dependencies]
-tokio = { version = "1.48", features = [ "macros" ] }
+tokio = { version = "1.55", features = [ "macros" ] }
