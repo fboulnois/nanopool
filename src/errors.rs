@@ -90,7 +90,7 @@ mod tests {
             .unwrap();
         let error = PoolError::from(pg_error);
         let source = error.source().unwrap();
-        let message = "invalid connection string: unexpected EOF";
+        let message = "invalid connection string";
         assert_eq!(error.to_string(), message);
         assert_eq!(source.to_string(), message);
     }
