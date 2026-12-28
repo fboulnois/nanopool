@@ -1,6 +1,9 @@
-use std::sync::Arc;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, PoisonError},
+};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{
     tls::{MakeTlsConnect, TlsConnect},
     Client as PgClient, Socket,
@@ -20,31 +23,32 @@ pub enum PoolMessage {
 
 /// A wrapper around the client that returns itself to the pool when dropped
 pub struct Client {
-    client: Option<PgClient>,
-    pool: mpsc::Sender<PoolMessage>,
+    inner: Option<PgClient>,
+    pool: Arc<Mutex<VecDeque<PgClient>>>,
+    _permit: OwnedSemaphorePermit,
 }
 
 impl std::ops::Deref for Client {
     type Target = PgClient;
 
     fn deref(&self) -> &Self::Target {
-        self.client.as_ref().unwrap()
+        self.inner.as_ref().unwrap()
     }
 }
 
 impl std::ops::DerefMut for Client {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.client.as_mut().unwrap()
+        self.inner.as_mut().unwrap()
     }
 }
 
-/// Return the client to the pool asynchronously
+/// Return the client to the pool before its permit is released
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Some(client) = self.client.take() {
-            let _ = self.pool.try_send(PoolMessage::ReturnClient {
-                client: Some(client),
-            });
+        if let Some(client) = self.inner.take() {
+            // drop must not panic: recover a valid queue from a poisoned lock
+            let mut idle = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
+            idle.push_back(client);
         }
     }
 }
@@ -55,7 +59,8 @@ type PoolFn = Box<dyn Fn(Result<(), PoolError>) + Send + Sync + 'static>;
 /// A connection pool for PostgreSQL clients
 #[derive(Clone)]
 pub struct Pool {
-    sender: mpsc::Sender<PoolMessage>,
+    idle: Arc<Mutex<VecDeque<PgClient>>>,
+    permits: Arc<Semaphore>,
 }
 
 impl Pool {
@@ -183,9 +188,7 @@ impl Pool {
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
     {
-        let (sender, receiver) = mpsc::channel::<PoolMessage>(size);
-        Self::manage_pool(receiver, config, tls, size, Arc::new(None)).await?;
-        Ok(Self { sender })
+        Self::fill(config, tls, size, Arc::new(None)).await
     }
 
     /// Create a new connection pool from a configuration with a callback
@@ -277,51 +280,29 @@ impl Pool {
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
     {
-        let (sender, receiver) = mpsc::channel::<PoolMessage>(size);
-        Self::manage_pool(receiver, config, tls, size, Arc::new(Some(callback))).await?;
-        Ok(Self { sender })
+        Self::fill(config, tls, size, Arc::new(Some(callback))).await
     }
 
-    /// The background task that manages the pool
-    async fn manage_pool<T>(
-        mut receiver: mpsc::Receiver<PoolMessage>,
+    /// Initialize the pool and fill it with `size` connections
+    async fn fill<T>(
         config: Config,
         tls: T,
         size: usize,
         callback: Arc<Option<PoolFn>>,
-    ) -> Result<(), PoolError>
+    ) -> Result<Self, PoolError>
     where
         T: MakeTlsConnect<Socket> + Clone,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
     {
-        let mut clients = Vec::with_capacity(size);
-        let mut waiting = Vec::with_capacity(size);
+        assert!(size > 0, "pool size must be greater than zero");
+        let mut idle = VecDeque::with_capacity(size);
         for _ in 0..size {
-            let client = Self::connect(&config, tls.clone(), callback.clone()).await?;
-            clients.push(client);
+            idle.push_back(Self::connect(&config, tls.clone(), callback.clone()).await?);
         }
-        tokio::spawn(async move {
-            while let Some(command) = receiver.recv().await {
-                match command {
-                    PoolMessage::GetClient { response } => {
-                        if let Some(client) = clients.pop() {
-                            let _ = response.send(client);
-                        } else {
-                            waiting.push(response);
-                        }
-                    }
-                    PoolMessage::ReturnClient { client } => {
-                        let client = client.unwrap(); // client is always Some
-                        if let Some(waiter) = waiting.pop() {
-                            let _ = waiter.send(client);
-                        } else {
-                            clients.push(client);
-                        }
-                    }
-                }
-            }
-        });
-        Ok(())
+        Ok(Self {
+            idle: Arc::new(Mutex::new(idle)),
+            permits: Arc::new(Semaphore::new(size)),
+        })
     }
 
     /// Create a new connection
@@ -372,22 +353,39 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// Returns a `PoolError` if the client was closed or if there was an error
-    /// communicating with the pool.
+    /// This method currently returns no errors. The `Result` return type is
+    /// retained for API compatibility.
+    ///
+    /// # Panics
+    ///
+    /// This method should never panic. A panic indicates an inconsistency
+    /// in the pool's internal state.
     ///
     /// # Notes
     ///
     /// The returned `Client` implements `Drop` to automatically return the
     /// connection to the pool, so there's no need to explicitly release it.
+    ///
+    /// Waiters are queued in FIFO order. Cancelling a wait does not reduce
+    /// the pool's capacity.
     pub async fn client(&self) -> Result<Client, PoolError> {
-        let (sender, receiver) = oneshot::channel();
-        self.sender
-            .send(PoolMessage::GetClient { response: sender })
-            .await?;
-        let client = receiver.await?;
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("pool semaphore should never be closed");
+        // dropped clients return to the pool before releasing their permits
+        let client = self
+            .idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .expect("an idle client should always be available");
         Ok(Client {
-            client: Some(client),
-            pool: self.sender.clone(),
+            inner: Some(client),
+            pool: self.idle.clone(),
+            _permit: permit,
         })
     }
 }
