@@ -12,7 +12,7 @@ The pool is backed by a Tokio semaphore, which is optimized for fast concurrent 
 
 ```toml
 [dependencies]
-nanopool = "1.2"
+nanopool = "1.3"
 ```
 
 2. Create and use a connection pool:
