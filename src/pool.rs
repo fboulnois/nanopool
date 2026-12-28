@@ -3,10 +3,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio_postgres::{
-    tls::{MakeTlsConnect, TlsConnect},
     Client as PgClient, Socket,
+    tls::{MakeTlsConnect, TlsConnect},
 };
 
 pub use tokio_postgres::Config;

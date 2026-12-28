@@ -3,16 +3,16 @@ use std::pin::Pin;
 
 use tokio::io::BufReader;
 use tokio_native_tls::{
-    native_tls::{Error as TlsError, TlsConnector as NativeTlsConnector},
     TlsConnector as TokioTlsConnector,
+    native_tls::{Error as TlsError, TlsConnector as NativeTlsConnector},
 };
 use tokio_postgres::{
-    tls::{ChannelBinding, MakeTlsConnect, TlsConnect, TlsStream},
     Socket,
+    tls::{ChannelBinding, MakeTlsConnect, TlsConnect, TlsStream},
 };
 
 use crate::errors::PoolError;
-use crate::tls::{stream::GenericTlsStream, TlsMode};
+use crate::tls::{TlsMode, stream::GenericTlsStream};
 
 /// A native and buffered TLS stream
 pub type NativeTlsStream = GenericTlsStream<tokio_native_tls::TlsStream<BufReader<Socket>>>;
