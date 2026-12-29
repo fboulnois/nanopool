@@ -16,3 +16,7 @@ compile_error!(
 compile_error!(
     "the `_rustls` feature is internal: enable `rustls-ring` or `rustls-aws-lc-rs` instead"
 );
+
+mod error;
+
+pub use error::TlsError;
