@@ -20,6 +20,8 @@ compile_error!(
 mod connector;
 mod error;
 mod mode;
+#[cfg(test)]
+mod testing;
 
 pub use connector::{Connector, configure};
 pub use error::TlsError;
