@@ -63,9 +63,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TlsStream<S> {
         self.get_mut().poll_tls(cx, Write::flush)
     }
 
+    /// Sends a TLS close-notify, then shuts down the inner stream
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        ready!(this.poll_tls(cx, Write::flush))?;
+        ready!(this.poll_tls(cx, native_tls::TlsStream::shutdown))?;
         Pin::new(this.0.get_mut().get_mut()).poll_shutdown(cx)
     }
 }
@@ -81,6 +82,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> tls::TlsStream for TlsStream<S> {
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
     use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
+    use tokio_rustls::TlsAcceptor;
 
     use crate::{
         TlsMode, configure,
@@ -106,5 +108,28 @@ mod tests {
         read.unwrap();
         assert_eq!(received, data);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_shutdown_sends_close_notify() {
+        // hold the server's unread session tickets using a large buffer
+        let (client, server) = tokio::io::duplex(16 * 1024);
+        let server_config = TestCertificate::localhost().server_config();
+        let server = tokio::spawn(async move {
+            let mut tls = TlsAcceptor::from(server_config)
+                .accept(server)
+                .await
+                .unwrap();
+            let mut received = Vec::new();
+            tls.read_to_end(&mut received).await.map(|_| received)
+        });
+        let mut connector = configure(TlsMode::Require).unwrap();
+        let handshake =
+            MakeTlsConnect::<DuplexStream>::make_tls_connect(&mut connector, "localhost").unwrap();
+        let mut tls = handshake.connect(client).await.unwrap();
+        tls.write_all(b"goodbye").await.unwrap();
+        tls.shutdown().await.unwrap();
+        // rustls only reports a clean end of stream after a TLS close-notify
+        assert_eq!(server.await.unwrap().unwrap(), b"goodbye");
     }
 }
