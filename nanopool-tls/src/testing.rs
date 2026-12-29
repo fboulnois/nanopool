@@ -61,11 +61,17 @@ pub(crate) struct TestCertificate {
 impl TestCertificate {
     /// Generates a self-signed certificate for `localhost`
     pub(crate) fn localhost() -> Self {
-        let rcgen::CertifiedKey { cert, key_pair } =
-            rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        Self::localhost_with(&rcgen::PKCS_ECDSA_P256_SHA256)
+    }
+
+    /// Generates a self-signed certificate for `localhost`, signed with `algorithm`
+    pub(crate) fn localhost_with(algorithm: &'static rcgen::SignatureAlgorithm) -> Self {
+        let key = rcgen::KeyPair::generate_for(algorithm).unwrap();
+        let params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+        let cert = params.self_signed(&key).unwrap();
         Self {
             cert: cert.der().clone(),
-            key: PrivatePkcs8KeyDer::from(key_pair.serialize_der()),
+            key: PrivatePkcs8KeyDer::from(key.serialize_der()),
         }
     }
 

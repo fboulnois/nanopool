@@ -135,18 +135,29 @@ mod tests {
     #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_server_end_point() {
-        use sha2::{Digest, Sha256};
+        use sha2::{Digest, Sha256, Sha384};
 
-        // the test certificate is signed with ECDSA and SHA-256, so it is hashed with SHA-256
-        let certificate = TestCertificate::localhost();
-        let (client, server) = tokio::io::duplex(16 * 1024);
-        let server = tokio::spawn(echo_server(server, certificate.server_config()));
-        let mut connector = configure(TlsMode::Require).unwrap();
-        let handshake =
-            MakeTlsConnect::<DuplexStream>::make_tls_connect(&mut connector, "localhost").unwrap();
-        let tls = handshake.connect(client).await.unwrap();
-        let expected = Sha256::digest(certificate.der()).to_vec();
-        assert_eq!(tls.server_end_point(), Some(expected));
-        server.abort();
+        // certificates are hashed with the hash of their signature algorithm,
+        // and Ed25519 signatures have no hash, so they have no channel binding
+        let sha256: fn(&[u8]) -> Vec<u8> = |der| Sha256::digest(der).to_vec();
+        let sha384: fn(&[u8]) -> Vec<u8> = |der| Sha384::digest(der).to_vec();
+        let cases = [
+            ("ECDSA P-256", &rcgen::PKCS_ECDSA_P256_SHA256, Some(sha256)),
+            ("ECDSA P-384", &rcgen::PKCS_ECDSA_P384_SHA384, Some(sha384)),
+            ("Ed25519", &rcgen::PKCS_ED25519, None),
+        ];
+        for (name, algorithm, hash) in cases {
+            let certificate = TestCertificate::localhost_with(algorithm);
+            let (client, server) = tokio::io::duplex(16 * 1024);
+            let server = tokio::spawn(echo_server(server, certificate.server_config()));
+            let mut connector = configure(TlsMode::Require).unwrap();
+            let handshake =
+                MakeTlsConnect::<DuplexStream>::make_tls_connect(&mut connector, "localhost")
+                    .unwrap();
+            let tls = handshake.connect(client).await.unwrap();
+            let expected = hash.map(|hash| hash(certificate.der()));
+            assert_eq!(tls.server_end_point(), expected, "{name} certificate");
+            server.abort();
+        }
     }
 }
