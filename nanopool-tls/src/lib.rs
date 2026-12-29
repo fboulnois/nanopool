@@ -29,6 +29,8 @@ mod stream;
 #[cfg(test)]
 mod testing;
 
+#[cfg(feature = "native-tls")]
+pub use connector::connect;
 pub use connector::{Connector, configure};
 pub use error::TlsError;
 pub use mode::TlsMode;

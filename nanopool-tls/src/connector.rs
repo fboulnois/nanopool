@@ -4,7 +4,10 @@ use std::{future::Future, pin::Pin};
 #[cfg(feature = "native-tls")]
 use tokio::io::{AsyncRead, AsyncWrite};
 #[cfg(feature = "native-tls")]
-use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
+use tokio_postgres::{
+    Client, Connection, Socket,
+    tls::{MakeTlsConnect, TlsConnect},
+};
 use tokio_postgres::{Config, config::SslMode};
 
 use crate::{error::TlsError, mode::TlsMode};
@@ -51,6 +54,24 @@ pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
         #[cfg(feature = "native-tls")]
         native: native::connector(mode, &[])?,
     })
+}
+
+/// Connects to a PostgreSQL server using the connector's TLS mode
+///
+/// Applies the TLS mode to a copy of `config`, preserving any TLS
+/// requirement from either the connector or `config`.
+///
+/// # Errors
+///
+/// Returns a `tokio_postgres::Error` if the connection cannot be established
+#[cfg(feature = "native-tls")]
+pub async fn connect(
+    config: &Config,
+    tls: Connector,
+) -> Result<(Client, Connection<Socket, TlsStream<Socket>>), tokio_postgres::Error> {
+    let mut config = config.clone();
+    tls.apply(&mut config);
+    config.connect(tls).await
 }
 
 /// A TLS handshake with a single host, created by a `Connector`
@@ -263,5 +284,33 @@ mod tests {
                 assert_eq!(client.is_ok(), accepted, "{name} certificate with {mode}");
             }
         }
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[tokio::test]
+    async fn test_connect_applies_tls_mode() {
+        use std::error::Error;
+
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // the server refuses TLS, then closes the connection
+        let server = async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_exact(&mut [0; 8]).await.unwrap();
+            stream.write_all(b"N").await.unwrap();
+        };
+        // the config allows a connection without TLS, but the connector requires TLS
+        let mut config = Config::new();
+        config.host("127.0.0.1").port(port).user("postgres");
+        let tls = configure(TlsMode::Require).unwrap();
+        let (client, ()) = tokio::join!(connect(&config, tls), server);
+        let error = client.err().unwrap();
+        let cause = error.source().unwrap().to_string();
+        assert_eq!(cause, "server does not support TLS");
     }
 }
