@@ -19,10 +19,18 @@ compile_error!(
 
 mod connector;
 mod error;
+#[cfg(feature = "native-tls")]
+mod io;
 mod mode;
+#[cfg(feature = "native-tls")]
+mod native;
+#[cfg(feature = "native-tls")]
+mod stream;
 #[cfg(test)]
 mod testing;
 
 pub use connector::{Connector, configure};
 pub use error::TlsError;
 pub use mode::TlsMode;
+#[cfg(feature = "native-tls")]
+pub use stream::TlsStream;

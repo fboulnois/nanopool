@@ -1,11 +1,22 @@
+#[cfg(feature = "native-tls")]
+use std::{future::Future, pin::Pin};
+
+#[cfg(feature = "native-tls")]
+use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(feature = "native-tls")]
+use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres::{Config, config::SslMode};
 
 use crate::{error::TlsError, mode::TlsMode};
+#[cfg(feature = "native-tls")]
+use crate::{native, stream::TlsStream};
 
 /// A TLS connector for `tokio-postgres` connections
 #[derive(Clone, Debug)]
 pub struct Connector {
     mode: TlsMode,
+    #[cfg(feature = "native-tls")]
+    native: native_tls::TlsConnector,
 }
 
 impl Connector {
@@ -35,12 +46,62 @@ impl Connector {
 ///
 /// Returns a `TlsError` if the TLS backend cannot be configured
 pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
-    Ok(Connector { mode })
+    Ok(Connector {
+        mode,
+        #[cfg(feature = "native-tls")]
+        native: native::connector(mode)?,
+    })
+}
+
+/// A TLS handshake with a single host, created by a `Connector`
+#[cfg(feature = "native-tls")]
+pub struct Handshake {
+    connector: native_tls::TlsConnector,
+    domain: String,
+}
+
+/// Implementation of `MakeTlsConnect` for `Connector`
+#[cfg(feature = "native-tls")]
+impl<S> MakeTlsConnect<S> for Connector
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = TlsStream<S>;
+    type TlsConnect = Handshake;
+    type Error = TlsError;
+
+    fn make_tls_connect(&mut self, domain: &str) -> Result<Self::TlsConnect, Self::Error> {
+        Ok(Handshake {
+            connector: self.native.clone(),
+            domain: domain.to_string(),
+        })
+    }
+}
+
+/// Implementation of `TlsConnect` for `Handshake`
+#[cfg(feature = "native-tls")]
+impl<S> TlsConnect<S> for Handshake
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = TlsStream<S>;
+    type Error = TlsError;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Stream, Self::Error>> + Send>>;
+
+    fn connect(self, stream: S) -> Self::Future {
+        Box::pin(async move {
+            let stream = native::handshake(&self.connector, &self.domain, stream).await?;
+            Ok(TlsStream::new(stream))
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "native-tls")]
+    use crate::testing::{TestCertificate, postgres_server};
 
     #[test]
     fn test_configure() {
@@ -90,5 +151,28 @@ mod tests {
             connector.apply(&mut config).get_ssl_mode(),
             SslMode::Require
         );
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[tokio::test]
+    async fn test_connect_raw_over_tls() {
+        let (client, server) = tokio::io::duplex(64);
+        let mut connector = configure(TlsMode::Require).unwrap();
+        let tls = MakeTlsConnect::<tokio::io::DuplexStream>::make_tls_connect(
+            &mut connector,
+            "localhost",
+        )
+        .unwrap();
+        let mut config = Config::new();
+        connector.apply(config.user("postgres"));
+        let server_config = TestCertificate::localhost().server_config();
+        let (client, startup) = tokio::join!(
+            config.connect_raw(client, tls),
+            postgres_server(server, server_config),
+        );
+        // the stub server closes the connection after the startup message
+        assert!(client.is_err());
+        // protocol version 3.0 arrived over TLS
+        assert_eq!(startup[4..], [0, 3, 0, 0]);
     }
 }
