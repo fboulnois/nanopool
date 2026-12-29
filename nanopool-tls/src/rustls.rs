@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 use tokio::io::{AsyncRead, AsyncWrite};
 #[cfg(not(feature = "rustls-ring"))]
 use tokio_rustls::rustls::crypto::aws_lc_rs as crypto;
@@ -14,6 +15,7 @@ use tokio_rustls::rustls::{
     crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature},
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
+use x509_cert::{Certificate, der::Decode, spki::ObjectIdentifier};
 
 use crate::{error::TlsError, mode::TlsMode};
 
@@ -183,7 +185,195 @@ where
 /// A TLS session over an async stream
 pub(crate) type Session<S> = tokio_rustls::client::TlsStream<S>;
 
-/// Returns `None`, as channel binding is not computed for rustls
-pub(crate) fn server_end_point<S>(_session: &Session<S>) -> Option<Vec<u8>> {
-    None
+/// Returns the hash of the server certificate for `tls-server-end-point`
+/// channel binding, if its signature algorithm has a suitable hash
+pub(crate) fn server_end_point<S>(session: &Session<S>) -> Option<Vec<u8>> {
+    let certificate = session.get_ref().1.peer_certificates()?.first()?;
+    tls_server_end_point(certificate)
+}
+
+/// The hashes used for `tls-server-end-point` channel binding
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndPointHash {
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+/// Certificate signature algorithms and their channel binding hash: the hash
+/// of the signature, or SHA-256 for MD5 and SHA-1 (RFC 5929, section 4.1)
+const END_POINT_HASHES: [(ObjectIdentifier, EndPointHash); 11] = [
+    // md5WithRSAEncryption
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.4"),
+        EndPointHash::Sha256,
+    ),
+    // sha1WithRSAEncryption
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.5"),
+        EndPointHash::Sha256,
+    ),
+    // sha256WithRSAEncryption
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11"),
+        EndPointHash::Sha256,
+    ),
+    // sha384WithRSAEncryption
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.12"),
+        EndPointHash::Sha384,
+    ),
+    // sha512WithRSAEncryption
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.13"),
+        EndPointHash::Sha512,
+    ),
+    // sha224WithRSAEncryption
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.14"),
+        EndPointHash::Sha224,
+    ),
+    // ecdsa-with-SHA1
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.10045.4.1"),
+        EndPointHash::Sha256,
+    ),
+    // ecdsa-with-SHA224
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.1"),
+        EndPointHash::Sha224,
+    ),
+    // ecdsa-with-SHA256
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2"),
+        EndPointHash::Sha256,
+    ),
+    // ecdsa-with-SHA384
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.3"),
+        EndPointHash::Sha384,
+    ),
+    // ecdsa-with-SHA512
+    (
+        ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.4"),
+        EndPointHash::Sha512,
+    ),
+];
+
+impl EndPointHash {
+    /// Returns the channel binding hash for a certificate signed with `algorithm`
+    fn for_signature(algorithm: &ObjectIdentifier) -> Option<Self> {
+        END_POINT_HASHES
+            .iter()
+            .find(|(oid, _)| oid == algorithm)
+            .map(|&(_, hash)| hash)
+    }
+
+    fn digest(self, data: &[u8]) -> Vec<u8> {
+        match self {
+            EndPointHash::Sha224 => Sha224::digest(data).to_vec(),
+            EndPointHash::Sha256 => Sha256::digest(data).to_vec(),
+            EndPointHash::Sha384 => Sha384::digest(data).to_vec(),
+            EndPointHash::Sha512 => Sha512::digest(data).to_vec(),
+        }
+    }
+}
+
+/// Returns the `tls-server-end-point` hash of a DER-encoded certificate
+fn tls_server_end_point(certificate: &[u8]) -> Option<Vec<u8>> {
+    let parsed = Certificate::from_der(certificate).ok()?;
+    let hash = EndPointHash::for_signature(&parsed.signature_algorithm().oid)?;
+    Some(hash.digest(certificate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_end_point_hash() {
+        let cases = [
+            (
+                "md5WithRSAEncryption",
+                "1.2.840.113549.1.1.4",
+                Some(EndPointHash::Sha256),
+            ),
+            (
+                "sha1WithRSAEncryption",
+                "1.2.840.113549.1.1.5",
+                Some(EndPointHash::Sha256),
+            ),
+            (
+                "sha256WithRSAEncryption",
+                "1.2.840.113549.1.1.11",
+                Some(EndPointHash::Sha256),
+            ),
+            (
+                "sha384WithRSAEncryption",
+                "1.2.840.113549.1.1.12",
+                Some(EndPointHash::Sha384),
+            ),
+            (
+                "sha512WithRSAEncryption",
+                "1.2.840.113549.1.1.13",
+                Some(EndPointHash::Sha512),
+            ),
+            (
+                "sha224WithRSAEncryption",
+                "1.2.840.113549.1.1.14",
+                Some(EndPointHash::Sha224),
+            ),
+            (
+                "ecdsa-with-SHA1",
+                "1.2.840.10045.4.1",
+                Some(EndPointHash::Sha256),
+            ),
+            (
+                "ecdsa-with-SHA224",
+                "1.2.840.10045.4.3.1",
+                Some(EndPointHash::Sha224),
+            ),
+            (
+                "ecdsa-with-SHA256",
+                "1.2.840.10045.4.3.2",
+                Some(EndPointHash::Sha256),
+            ),
+            (
+                "ecdsa-with-SHA384",
+                "1.2.840.10045.4.3.3",
+                Some(EndPointHash::Sha384),
+            ),
+            (
+                "ecdsa-with-SHA512",
+                "1.2.840.10045.4.3.4",
+                Some(EndPointHash::Sha512),
+            ),
+            ("Ed25519", "1.3.101.112", None),
+            ("Ed448", "1.3.101.113", None),
+            ("RSASSA-PSS", "1.2.840.113549.1.1.10", None),
+        ];
+        for (name, oid, expected) in cases {
+            let oid = ObjectIdentifier::new_unwrap(oid);
+            assert_eq!(EndPointHash::for_signature(&oid), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_end_point_hash_lengths() {
+        let cases = [
+            (EndPointHash::Sha224, 28),
+            (EndPointHash::Sha256, 32),
+            (EndPointHash::Sha384, 48),
+            (EndPointHash::Sha512, 64),
+        ];
+        for (hash, length) in cases {
+            assert_eq!(hash.digest(b"certificate").len(), length, "{hash:?}");
+        }
+    }
+
+    #[test]
+    fn test_tls_server_end_point_invalid_certificate() {
+        assert_eq!(tls_server_end_point(b"not a certificate"), None);
+    }
 }

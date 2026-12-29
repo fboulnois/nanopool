@@ -132,7 +132,6 @@ mod tests {
         assert_eq!(server.await.unwrap().unwrap(), b"goodbye");
     }
 
-    #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_server_end_point() {
         use sha2::{Digest, Sha256, Sha384};
