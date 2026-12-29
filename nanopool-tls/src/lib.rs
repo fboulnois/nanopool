@@ -17,8 +17,10 @@ compile_error!(
     "the `_rustls` feature is internal: enable `rustls-ring` or `rustls-aws-lc-rs` instead"
 );
 
+mod connector;
 mod error;
 mod mode;
 
+pub use connector::{Connector, configure};
 pub use error::TlsError;
 pub use mode::TlsMode;
