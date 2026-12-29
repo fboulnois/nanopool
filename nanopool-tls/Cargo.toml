@@ -1,0 +1,12 @@
+[package]
+name = "nanopool-tls"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = [ "fboulnois <fboulnois@users.noreply.github.com>" ]
+description = "A TLS connector for tokio-postgres, built on native-tls or rustls"
+keywords = [ "postgres", "tokio-postgres", "tls", "rustls", "native-tls" ]
+categories = [ "database", "network-programming", "cryptography" ]
+repository = "https://github.com/fboulnois/nanopool"
+license = "MIT"
+publish = false

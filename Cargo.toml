@@ -22,3 +22,6 @@ uuid = { version = "1.26", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.55", features = [ "macros" ] }
+
+[workspace]
+members = [ "nanopool-tls" ]
