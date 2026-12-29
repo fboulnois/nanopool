@@ -10,16 +10,16 @@ use tokio_postgres::{
 };
 use tokio_postgres::{Config, config::SslMode};
 
-use crate::{error::TlsError, mode::TlsMode};
 #[cfg(feature = "native-tls")]
-use crate::{native, stream::TlsStream};
+use crate::{backend, stream::TlsStream};
+use crate::{error::TlsError, mode::TlsMode};
 
 /// A TLS connector for `tokio-postgres` connections
 #[derive(Clone, Debug)]
 pub struct Connector {
     mode: TlsMode,
     #[cfg(feature = "native-tls")]
-    native: native_tls::TlsConnector,
+    inner: backend::TlsConnector,
 }
 
 impl Connector {
@@ -52,7 +52,7 @@ pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
     Ok(Connector {
         mode,
         #[cfg(feature = "native-tls")]
-        native: native::connector(mode, &[])?,
+        inner: backend::connector(mode, &[])?,
     })
 }
 
@@ -78,7 +78,7 @@ pub async fn connect(
 #[cfg(feature = "native-tls")]
 pub struct Handshake {
     mode: TlsMode,
-    connector: native_tls::TlsConnector,
+    connector: backend::TlsConnector,
     domain: String,
 }
 
@@ -95,7 +95,7 @@ where
     fn make_tls_connect(&mut self, domain: &str) -> Result<Self::TlsConnect, Self::Error> {
         Ok(Handshake {
             mode: self.mode,
-            connector: self.native.clone(),
+            connector: self.inner.clone(),
             domain: domain.to_string(),
         })
     }
@@ -117,8 +117,8 @@ where
             if self.mode == TlsMode::Disable {
                 return Err(TlsError::TlsDisabled);
             }
-            let stream = native::handshake(&self.connector, &self.domain, stream).await?;
-            Ok(TlsStream::new(stream))
+            let session = backend::handshake(&self.connector, &self.domain, stream).await?;
+            Ok(TlsStream::new(session))
         })
     }
 }
@@ -266,7 +266,7 @@ mod tests {
             for (mode, accepted) in modes.into_iter().zip(accepted) {
                 let mut connector = Connector {
                     mode,
-                    native: native::connector(mode, &[authority.root()]).unwrap(),
+                    inner: backend::connector(mode, &[authority.root()]).unwrap(),
                 };
                 let tls = MakeTlsConnect::<tokio::io::DuplexStream>::make_tls_connect(
                     &mut connector,

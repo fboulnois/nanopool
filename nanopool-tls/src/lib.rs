@@ -29,6 +29,10 @@ mod stream;
 #[cfg(test)]
 mod testing;
 
+/// The TLS library that connections use
+#[cfg(feature = "native-tls")]
+use native as backend;
+
 #[cfg(feature = "native-tls")]
 pub use connector::connect;
 pub use connector::{Connector, configure};

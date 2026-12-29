@@ -1,20 +1,20 @@
 use std::{
-    io::{self, Read, Write},
+    io,
     pin::Pin,
-    task::{Context, Poll, ready},
+    task::{Context, Poll},
 };
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_postgres::tls::{self, ChannelBinding};
 
-use crate::io::SyncStream;
+use crate::backend::{self, Session};
 
 /// A TLS stream to a PostgreSQL server
-pub struct TlsStream<S>(native_tls::TlsStream<SyncStream<S>>);
+pub struct TlsStream<S>(Session<S>);
 
 impl<S> TlsStream<S> {
-    pub(crate) fn new(stream: native_tls::TlsStream<SyncStream<S>>) -> Self {
-        Self(stream)
+    pub(crate) fn new(session: Session<S>) -> Self {
+        Self(session)
     }
 }
 
@@ -22,20 +22,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TlsStream<S> {
     /// Returns the hash of the server certificate for `tls-server-end-point`
     /// channel binding, if the TLS library can compute it
     fn server_end_point(&self) -> Option<Vec<u8>> {
-        self.0.tls_server_end_point().ok().flatten()
-    }
-
-    /// Runs a blocking TLS operation, mapping `WouldBlock` to `Pending`
-    fn poll_tls<T>(
-        &mut self,
-        cx: &Context<'_>,
-        operation: impl FnOnce(&mut native_tls::TlsStream<SyncStream<S>>) -> io::Result<T>,
-    ) -> Poll<io::Result<T>> {
-        self.0.get_mut().set_waker(cx);
-        match operation(&mut self.0) {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
-            result => Poll::Ready(result),
-        }
+        backend::server_end_point(&self.0)
     }
 }
 
@@ -46,12 +33,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for TlsStream<S> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let read = ready!(
-            self.get_mut()
-                .poll_tls(cx, |tls| tls.read(buf.initialize_unfilled()))
-        )?;
-        buf.advance(read);
-        Poll::Ready(Ok(()))
+        Pin::new(&mut self.get_mut().0).poll_read(cx, buf)
     }
 }
 
@@ -62,18 +44,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TlsStream<S> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.get_mut().poll_tls(cx, |tls| tls.write(buf))
+        Pin::new(&mut self.get_mut().0).poll_write(cx, buf)
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.get_mut().poll_tls(cx, Write::flush)
+        Pin::new(&mut self.get_mut().0).poll_flush(cx)
     }
 
     /// Sends a TLS close-notify, then shuts down the inner stream
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        ready!(this.poll_tls(cx, native_tls::TlsStream::shutdown))?;
-        Pin::new(this.0.get_mut().get_mut()).poll_shutdown(cx)
+        Pin::new(&mut self.get_mut().0).poll_shutdown(cx)
     }
 }
 
