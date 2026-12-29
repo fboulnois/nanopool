@@ -1,1 +1,18 @@
 #![forbid(unsafe_code)]
+
+#[cfg(not(any(
+    feature = "native-tls",
+    feature = "rustls-ring",
+    feature = "rustls-aws-lc-rs"
+)))]
+compile_error!(
+    "nanopool-tls requires a TLS backend: enable the `native-tls`, `rustls-ring`, or `rustls-aws-lc-rs` feature"
+);
+
+#[cfg(all(
+    feature = "_rustls",
+    not(any(feature = "rustls-ring", feature = "rustls-aws-lc-rs"))
+))]
+compile_error!(
+    "the `_rustls` feature is internal: enable `rustls-ring` or `rustls-aws-lc-rs` instead"
+);
