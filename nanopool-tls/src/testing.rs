@@ -13,7 +13,46 @@ use tokio_rustls::{
 /// The `SSLRequest` message that `tokio-postgres` sends before negotiating TLS
 const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 4, 210, 22, 47];
 
-/// A self-signed certificate and its private key
+/// A certificate authority that issues test certificates
+pub(crate) struct TestAuthority {
+    cert: rcgen::Certificate,
+    key: rcgen::KeyPair,
+}
+
+impl TestAuthority {
+    /// Generates a self-signed certificate authority
+    pub(crate) fn new() -> Self {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "nanopool-tls test authority");
+        let cert = params.self_signed(&key).unwrap();
+        Self { cert, key }
+    }
+
+    /// Returns the certificate of the authority, to trust as a root
+    pub(crate) fn root(&self) -> &CertificateDer<'static> {
+        self.cert.der()
+    }
+
+    /// Issues a certificate for `name`, signed by the authority
+    pub(crate) fn issue(&self, name: &str) -> TestCertificate {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec![name.to_string()]).unwrap();
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, name);
+        let cert = params.signed_by(&key, &self.cert, &self.key).unwrap();
+        TestCertificate {
+            cert: cert.der().clone(),
+            key: PrivatePkcs8KeyDer::from(key.serialize_der()),
+        }
+    }
+}
+
+/// A certificate and its private key, presented by a test server
 pub(crate) struct TestCertificate {
     cert: CertificateDer<'static>,
     key: PrivatePkcs8KeyDer<'static>,
@@ -77,13 +116,13 @@ mod tests {
         rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
     };
 
-    /// Connects a rustls client that trusts `certificate`
+    /// Connects a rustls client to `localhost` that trusts only `root`
     async fn connect(
         stream: DuplexStream,
-        certificate: &TestCertificate,
+        root: &CertificateDer<'static>,
     ) -> TlsStream<DuplexStream> {
         let mut roots = RootCertStore::empty();
-        roots.add(certificate.cert.clone()).unwrap();
+        roots.add(root.clone()).unwrap();
         #[allow(deprecated)]
         let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
             .with_safe_default_protocol_versions()
@@ -100,7 +139,7 @@ mod tests {
         let certificate = TestCertificate::localhost();
         let (client, server) = tokio::io::duplex(64);
         let server = tokio::spawn(echo_server(server, certificate.server_config()));
-        let mut tls = connect(client, &certificate).await;
+        let mut tls = connect(client, &certificate.cert).await;
         tls.write_all(b"hello").await.unwrap();
         tls.flush().await.unwrap();
         let mut reply = [0; 5];
@@ -118,7 +157,7 @@ mod tests {
         let mut answer = [0; 1];
         client.read_exact(&mut answer).await.unwrap();
         assert_eq!(&answer, b"S");
-        let mut tls = connect(client, &certificate).await;
+        let mut tls = connect(client, &certificate.cert).await;
         let startup = [0, 0, 0, 8, 0, 3, 0, 0];
         tls.write_all(&startup).await.unwrap();
         tls.flush().await.unwrap();
@@ -128,5 +167,20 @@ mod tests {
         };
         let (received, ()) = tokio::join!(server, drain);
         assert_eq!(received.unwrap(), startup);
+    }
+
+    #[tokio::test]
+    async fn test_issued_certificate() {
+        let authority = TestAuthority::new();
+        let certificate = authority.issue("localhost");
+        let (client, server) = tokio::io::duplex(64);
+        let server = tokio::spawn(echo_server(server, certificate.server_config()));
+        let mut tls = connect(client, authority.root()).await;
+        tls.write_all(b"hello").await.unwrap();
+        tls.flush().await.unwrap();
+        let mut reply = [0; 5];
+        tls.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"hello");
+        server.abort();
     }
 }
