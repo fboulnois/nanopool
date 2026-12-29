@@ -1,13 +1,19 @@
 use std::{future::poll_fn, task::Poll};
 
-use native_tls::{HandshakeError, MidHandshakeTlsStream, TlsConnector, TlsStream};
+use native_tls::{Certificate, HandshakeError, MidHandshakeTlsStream, TlsConnector, TlsStream};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{error::TlsError, io::SyncStream, mode::TlsMode};
 
 /// Builds a native TLS connector with the certificate checks of the TLS mode
-pub(crate) fn connector(mode: TlsMode) -> Result<TlsConnector, TlsError> {
+///
+/// The connector trusts the system's root certificates, and also `roots`,
+/// which are DER-encoded certificates.
+pub(crate) fn connector(mode: TlsMode, roots: &[&[u8]]) -> Result<TlsConnector, TlsError> {
     let mut builder = TlsConnector::builder();
+    for root in roots {
+        builder.add_root_certificate(Certificate::from_der(root)?);
+    }
     match mode {
         TlsMode::Disable | TlsMode::Prefer | TlsMode::Require => {
             builder.danger_accept_invalid_certs(true);

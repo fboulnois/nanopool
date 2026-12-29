@@ -49,7 +49,7 @@ pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
     Ok(Connector {
         mode,
         #[cfg(feature = "native-tls")]
-        native: native::connector(mode)?,
+        native: native::connector(mode, &[])?,
     })
 }
 
@@ -107,7 +107,7 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "native-tls")]
-    use crate::testing::{TestCertificate, postgres_server};
+    use crate::testing::{TestAuthority, TestCertificate, postgres_server};
 
     #[test]
     fn test_configure() {
@@ -209,5 +209,59 @@ mod tests {
         let error = client.err().unwrap();
         let cause = error.source().unwrap().downcast_ref::<TlsError>();
         assert!(matches!(cause, Some(TlsError::TlsDisabled)));
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[tokio::test]
+    async fn test_certificate_checks() {
+        use tokio_rustls::TlsAcceptor;
+
+        let authority = TestAuthority::new();
+        // whether each certificate is accepted by Prefer, Require, VerifyCa, VerifyFull
+        let cases = [
+            (
+                "self-signed",
+                TestCertificate::localhost(),
+                [true, true, false, false],
+            ),
+            (
+                "wrong hostname",
+                authority.issue("wrong.example"),
+                [true, true, true, false],
+            ),
+            (
+                "trusted",
+                authority.issue("localhost"),
+                [true, true, true, true],
+            ),
+        ];
+        let modes = [
+            TlsMode::Prefer,
+            TlsMode::Require,
+            TlsMode::VerifyCa,
+            TlsMode::VerifyFull,
+        ];
+        for (name, certificate, accepted) in cases {
+            for (mode, accepted) in modes.into_iter().zip(accepted) {
+                let mut connector = Connector {
+                    mode,
+                    native: native::connector(mode, &[authority.root()]).unwrap(),
+                };
+                let tls = MakeTlsConnect::<tokio::io::DuplexStream>::make_tls_connect(
+                    &mut connector,
+                    "localhost",
+                )
+                .unwrap();
+                // hold the server's unread session tickets using a large buffer
+                let (client, server) = tokio::io::duplex(16 * 1024);
+                let server = async {
+                    let _ = TlsAcceptor::from(certificate.server_config())
+                        .accept(server)
+                        .await;
+                };
+                let (client, ()) = tokio::join!(tls.connect(client), server);
+                assert_eq!(client.is_ok(), accepted, "{name} certificate with {mode}");
+            }
+        }
     }
 }
