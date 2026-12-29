@@ -6,9 +6,18 @@ pub enum TlsError {
     InvalidTlsMode(String),
     /// TLS was requested, but the TLS mode is `Disable`
     TlsDisabled,
+    /// The hostname cannot be used to verify a TLS server
+    InvalidHostname(String),
+    /// No trusted root certificates were found to verify a TLS server
+    NoRootCertificates,
+    /// An I/O operation failed during the TLS handshake
+    Io(std::io::Error),
     /// A native-tls operation failed
     #[cfg(feature = "native-tls")]
     NativeTls(native_tls::Error),
+    /// A rustls operation failed
+    #[cfg(feature = "_rustls")]
+    Rustls(tokio_rustls::rustls::Error),
 }
 
 /// Convert `TlsError` to a string
@@ -17,8 +26,13 @@ impl std::fmt::Display for TlsError {
         match self {
             TlsError::InvalidTlsMode(mode) => write!(f, "invalid TLS mode: {mode:?}"),
             TlsError::TlsDisabled => f.write_str("TLS was requested, but TLS is disabled"),
+            TlsError::InvalidHostname(name) => write!(f, "invalid TLS hostname: {name:?}"),
+            TlsError::NoRootCertificates => f.write_str("no trusted root certificates were found"),
+            TlsError::Io(err) => std::fmt::Display::fmt(err, f),
             #[cfg(feature = "native-tls")]
             TlsError::NativeTls(err) => std::fmt::Display::fmt(err, f),
+            #[cfg(feature = "_rustls")]
+            TlsError::Rustls(err) => std::fmt::Display::fmt(err, f),
         }
     }
 }
@@ -27,10 +41,23 @@ impl std::fmt::Display for TlsError {
 impl std::error::Error for TlsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            TlsError::InvalidTlsMode(_) | TlsError::TlsDisabled => None,
+            TlsError::InvalidTlsMode(_)
+            | TlsError::TlsDisabled
+            | TlsError::InvalidHostname(_)
+            | TlsError::NoRootCertificates => None,
+            TlsError::Io(err) => Some(err),
             #[cfg(feature = "native-tls")]
             TlsError::NativeTls(err) => Some(err),
+            #[cfg(feature = "_rustls")]
+            TlsError::Rustls(err) => Some(err),
         }
+    }
+}
+
+/// Convert `std::io::Error` to `TlsError`
+impl From<std::io::Error> for TlsError {
+    fn from(err: std::io::Error) -> Self {
+        TlsError::Io(err)
     }
 }
 
@@ -39,6 +66,14 @@ impl std::error::Error for TlsError {
 impl From<native_tls::Error> for TlsError {
     fn from(err: native_tls::Error) -> Self {
         TlsError::NativeTls(err)
+    }
+}
+
+/// Convert `rustls::Error` to `TlsError`
+#[cfg(feature = "_rustls")]
+impl From<tokio_rustls::rustls::Error> for TlsError {
+    fn from(err: tokio_rustls::rustls::Error) -> Self {
+        TlsError::Rustls(err)
     }
 }
 

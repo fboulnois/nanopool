@@ -24,19 +24,19 @@ mod io;
 mod mode;
 #[cfg(feature = "native-tls")]
 mod native;
-#[cfg(feature = "native-tls")]
+#[cfg(all(feature = "_rustls", not(feature = "native-tls")))]
+mod rustls;
 mod stream;
 #[cfg(test)]
 mod testing;
 
-/// The TLS library that connections use
+// the TLS library that connections use: native-tls if enabled, otherwise rustls
 #[cfg(feature = "native-tls")]
-use native as backend;
+use crate::native as backend;
+#[cfg(all(feature = "_rustls", not(feature = "native-tls")))]
+use crate::rustls as backend;
 
-#[cfg(feature = "native-tls")]
-pub use connector::connect;
-pub use connector::{Connector, configure};
+pub use connector::{Connector, configure, connect};
 pub use error::TlsError;
 pub use mode::TlsMode;
-#[cfg(feature = "native-tls")]
 pub use stream::TlsStream;

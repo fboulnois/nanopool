@@ -69,6 +69,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> tls::TlsStream for TlsStream<S> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
     use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
     use tokio_rustls::TlsAcceptor;
@@ -91,8 +93,16 @@ mod tests {
         let data: Vec<u8> = (0..=u8::MAX).cycle().take(1 << 20).collect();
         let mut received = vec![0; data.len()];
         let (mut reader, mut writer) = tokio::io::split(tls);
-        let (written, read) =
-            tokio::join!(writer.write_all(&data), reader.read_exact(&mut received));
+        // TLS libraries may buffer written data until it is flushed
+        let write = async {
+            writer.write_all(&data).await?;
+            writer.flush().await
+        };
+        let round_trip = async { tokio::join!(write, reader.read_exact(&mut received)) };
+        // fail rather than hang if the round trip stalls
+        let (written, read) = tokio::time::timeout(Duration::from_secs(10), round_trip)
+            .await
+            .expect("round trip timed out");
         written.unwrap();
         read.unwrap();
         assert_eq!(received, data);
@@ -122,6 +132,7 @@ mod tests {
         assert_eq!(server.await.unwrap().unwrap(), b"goodbye");
     }
 
+    #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_server_end_point() {
         use sha2::{Digest, Sha256};

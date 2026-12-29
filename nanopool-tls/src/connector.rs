@@ -1,24 +1,18 @@
-#[cfg(feature = "native-tls")]
 use std::{future::Future, pin::Pin};
 
-#[cfg(feature = "native-tls")]
 use tokio::io::{AsyncRead, AsyncWrite};
-#[cfg(feature = "native-tls")]
 use tokio_postgres::{
-    Client, Connection, Socket,
+    Client, Config, Connection, Socket,
+    config::SslMode,
     tls::{MakeTlsConnect, TlsConnect},
 };
-use tokio_postgres::{Config, config::SslMode};
 
-#[cfg(feature = "native-tls")]
-use crate::{backend, stream::TlsStream};
-use crate::{error::TlsError, mode::TlsMode};
+use crate::{backend, error::TlsError, mode::TlsMode, stream::TlsStream};
 
 /// A TLS connector for `tokio-postgres` connections
 #[derive(Clone, Debug)]
 pub struct Connector {
     mode: TlsMode,
-    #[cfg(feature = "native-tls")]
     inner: backend::TlsConnector,
 }
 
@@ -51,7 +45,6 @@ impl Connector {
 pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
     Ok(Connector {
         mode,
-        #[cfg(feature = "native-tls")]
         inner: backend::connector(mode, &[])?,
     })
 }
@@ -64,7 +57,6 @@ pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
 /// # Errors
 ///
 /// Returns a `tokio_postgres::Error` if the connection cannot be established
-#[cfg(feature = "native-tls")]
 pub async fn connect(
     config: &Config,
     tls: Connector,
@@ -75,7 +67,6 @@ pub async fn connect(
 }
 
 /// A TLS handshake with a single host, created by a `Connector`
-#[cfg(feature = "native-tls")]
 pub struct Handshake {
     mode: TlsMode,
     connector: backend::TlsConnector,
@@ -83,7 +74,6 @@ pub struct Handshake {
 }
 
 /// Implementation of `MakeTlsConnect` for `Connector`
-#[cfg(feature = "native-tls")]
 impl<S> MakeTlsConnect<S> for Connector
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -102,7 +92,6 @@ where
 }
 
 /// Implementation of `TlsConnect` for `Handshake`
-#[cfg(feature = "native-tls")]
 impl<S> TlsConnect<S> for Handshake
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -127,7 +116,6 @@ where
 mod tests {
     use super::*;
 
-    #[cfg(feature = "native-tls")]
     use crate::testing::{TestAuthority, TestCertificate, postgres_server};
 
     #[test]
@@ -180,7 +168,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_connect_raw_over_tls() {
         let (client, server) = tokio::io::duplex(64);
@@ -203,7 +190,6 @@ mod tests {
         assert_eq!(startup[4..], [0, 3, 0, 0]);
     }
 
-    #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_disable_refuses_tls() {
         use std::error::Error;
@@ -232,7 +218,6 @@ mod tests {
         assert!(matches!(cause, Some(TlsError::TlsDisabled)));
     }
 
-    #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_certificate_checks() {
         use tokio_rustls::TlsAcceptor;
@@ -286,7 +271,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "native-tls")]
     #[tokio::test]
     async fn test_connect_applies_tls_mode() {
         use std::error::Error;
