@@ -110,6 +110,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_large_round_trip_over_tcp() {
+        use tokio::net::{TcpListener, TcpStream};
+
+        // over TCP, writes can outpace reads and fill the TLS library's buffers
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_config = TestCertificate::localhost().server_config();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            echo_server(stream, server_config).await;
+        });
+        let client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut connector = configure(TlsMode::Require).unwrap();
+        let handshake =
+            MakeTlsConnect::<TcpStream>::make_tls_connect(&mut connector, "localhost").unwrap();
+        let tls = handshake.connect(client).await.unwrap();
+        let data: Vec<u8> = (0..=u8::MAX).cycle().take(16 << 20).collect();
+        let mut received = vec![0; data.len()];
+        let (mut reader, mut writer) = tokio::io::split(tls);
+        // TLS libraries may buffer written data until it is flushed
+        let write = async {
+            writer.write_all(&data).await?;
+            writer.flush().await
+        };
+        // fail as soon as either side fails, rather than waiting for the other
+        let round_trip = async { tokio::try_join!(write, reader.read_exact(&mut received)) };
+        // fail rather than hang if the round trip stalls
+        tokio::time::timeout(Duration::from_secs(10), round_trip)
+            .await
+            .expect("round trip timed out")
+            .unwrap();
+        assert_eq!(received, data);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn test_shutdown_sends_close_notify() {
         // hold the server's unread session tickets using a large buffer
         let (client, server) = tokio::io::duplex(16 * 1024);

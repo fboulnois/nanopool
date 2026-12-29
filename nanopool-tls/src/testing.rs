@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio_rustls::{
     TlsAcceptor,
     rustls::{
@@ -95,7 +95,10 @@ impl TestCertificate {
 }
 
 /// Serves TLS on `stream` and echoes everything it receives
-pub(crate) async fn echo_server(stream: DuplexStream, config: Arc<ServerConfig>) {
+pub(crate) async fn echo_server<S>(stream: S, config: Arc<ServerConfig>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let tls = TlsAcceptor::from(config).accept(stream).await.unwrap();
     let (mut reader, mut writer) = tokio::io::split(tls);
     let _ = tokio::io::copy(&mut reader, &mut writer).await;
