@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(doctest), doc = include_str!("../README.md"))]
 
 #[cfg(not(any(
     feature = "native-tls",

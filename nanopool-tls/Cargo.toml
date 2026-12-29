@@ -7,6 +7,7 @@ authors = [ "fboulnois <fboulnois@users.noreply.github.com>" ]
 description = "A TLS connector for tokio-postgres, built on native-tls or rustls"
 keywords = [ "postgres", "tokio-postgres", "tls", "rustls", "native-tls" ]
 categories = [ "database", "network-programming", "cryptography" ]
+readme = "README.md"
 repository = "https://github.com/fboulnois/nanopool"
 license = "MIT"
 publish = false
