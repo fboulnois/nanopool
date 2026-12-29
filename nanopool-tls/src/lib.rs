@@ -18,5 +18,7 @@ compile_error!(
 );
 
 mod error;
+mod mode;
 
 pub use error::TlsError;
+pub use mode::TlsMode;
