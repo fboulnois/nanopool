@@ -56,6 +56,7 @@ pub fn configure(mode: TlsMode) -> Result<Connector, TlsError> {
 /// A TLS handshake with a single host, created by a `Connector`
 #[cfg(feature = "native-tls")]
 pub struct Handshake {
+    mode: TlsMode,
     connector: native_tls::TlsConnector,
     domain: String,
 }
@@ -72,6 +73,7 @@ where
 
     fn make_tls_connect(&mut self, domain: &str) -> Result<Self::TlsConnect, Self::Error> {
         Ok(Handshake {
+            mode: self.mode,
             connector: self.native.clone(),
             domain: domain.to_string(),
         })
@@ -88,8 +90,12 @@ where
     type Error = TlsError;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Stream, Self::Error>> + Send>>;
 
+    /// Performs the TLS handshake, unless the TLS mode is `Disable`
     fn connect(self, stream: S) -> Self::Future {
         Box::pin(async move {
+            if self.mode == TlsMode::Disable {
+                return Err(TlsError::TlsDisabled);
+            }
             let stream = native::handshake(&self.connector, &self.domain, stream).await?;
             Ok(TlsStream::new(stream))
         })
@@ -174,5 +180,34 @@ mod tests {
         assert!(client.is_err());
         // protocol version 3.0 arrived over TLS
         assert_eq!(startup[4..], [0, 3, 0, 0]);
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[tokio::test]
+    async fn test_disable_refuses_tls() {
+        use std::error::Error;
+
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (client, mut server) = tokio::io::duplex(64);
+        let mut connector = configure(TlsMode::Disable).unwrap();
+        let tls = MakeTlsConnect::<tokio::io::DuplexStream>::make_tls_connect(
+            &mut connector,
+            "localhost",
+        )
+        .unwrap();
+        // `Disable` does not override `sslmode=require`
+        let mut config: Config = "user=postgres sslmode=require".parse().unwrap();
+        connector.apply(&mut config);
+        // the server accepts TLS to trigger the connector, then closes the
+        // connection to ensure any handshake attempt fails
+        let server = async move {
+            server.read_exact(&mut [0; 8]).await.unwrap();
+            server.write_all(b"S").await.unwrap();
+        };
+        let (client, ()) = tokio::join!(config.connect_raw(client, tls), server);
+        let error = client.err().unwrap();
+        let cause = error.source().unwrap().downcast_ref::<TlsError>();
+        assert!(matches!(cause, Some(TlsError::TlsDisabled)));
     }
 }
