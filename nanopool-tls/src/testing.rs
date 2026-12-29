@@ -69,6 +69,11 @@ impl TestCertificate {
         }
     }
 
+    /// Returns the DER encoding of the certificate
+    pub(crate) fn der(&self) -> &CertificateDer<'static> {
+        &self.cert
+    }
+
     /// Returns a TLS server config that presents this certificate
     pub(crate) fn server_config(&self) -> Arc<ServerConfig> {
         let key = PrivateKeyDer::Pkcs8(self.key.clone_key());
@@ -139,7 +144,7 @@ mod tests {
         let certificate = TestCertificate::localhost();
         let (client, server) = tokio::io::duplex(64);
         let server = tokio::spawn(echo_server(server, certificate.server_config()));
-        let mut tls = connect(client, &certificate.cert).await;
+        let mut tls = connect(client, certificate.der()).await;
         tls.write_all(b"hello").await.unwrap();
         tls.flush().await.unwrap();
         let mut reply = [0; 5];
@@ -157,7 +162,7 @@ mod tests {
         let mut answer = [0; 1];
         client.read_exact(&mut answer).await.unwrap();
         assert_eq!(&answer, b"S");
-        let mut tls = connect(client, &certificate.cert).await;
+        let mut tls = connect(client, certificate.der()).await;
         let startup = [0, 0, 0, 8, 0, 3, 0, 0];
         tls.write_all(&startup).await.unwrap();
         tls.flush().await.unwrap();

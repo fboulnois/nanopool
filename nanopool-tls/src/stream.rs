@@ -19,6 +19,12 @@ impl<S> TlsStream<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> TlsStream<S> {
+    /// Returns the hash of the server certificate for `tls-server-end-point`
+    /// channel binding, if the TLS library can compute it
+    fn server_end_point(&self) -> Option<Vec<u8>> {
+        self.0.tls_server_end_point().ok().flatten()
+    }
+
     /// Runs a blocking TLS operation, mapping `WouldBlock` to `Pending`
     fn poll_tls<T>(
         &mut self,
@@ -74,7 +80,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TlsStream<S> {
 /// Implementation of the `tokio-postgres` TLS stream for `TlsStream`
 impl<S: AsyncRead + AsyncWrite + Unpin> tls::TlsStream for TlsStream<S> {
     fn channel_binding(&self) -> ChannelBinding {
-        ChannelBinding::none()
+        match self.server_end_point() {
+            Some(hash) => ChannelBinding::tls_server_end_point(hash),
+            None => ChannelBinding::none(),
+        }
     }
 }
 
@@ -131,5 +140,22 @@ mod tests {
         tls.shutdown().await.unwrap();
         // rustls only reports a clean end of stream after a TLS close-notify
         assert_eq!(server.await.unwrap().unwrap(), b"goodbye");
+    }
+
+    #[tokio::test]
+    async fn test_server_end_point() {
+        use sha2::{Digest, Sha256};
+
+        // the test certificate is signed with ECDSA and SHA-256, so it is hashed with SHA-256
+        let certificate = TestCertificate::localhost();
+        let (client, server) = tokio::io::duplex(16 * 1024);
+        let server = tokio::spawn(echo_server(server, certificate.server_config()));
+        let mut connector = configure(TlsMode::Require).unwrap();
+        let handshake =
+            MakeTlsConnect::<DuplexStream>::make_tls_connect(&mut connector, "localhost").unwrap();
+        let tls = handshake.connect(client).await.unwrap();
+        let expected = Sha256::digest(certificate.der()).to_vec();
+        assert_eq!(tls.server_end_point(), Some(expected));
+        server.abort();
     }
 }
