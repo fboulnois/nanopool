@@ -12,7 +12,7 @@ By default, `tokio-postgres` uses `sslmode=prefer`, which allows a connection wi
 
 ```toml
 [dependencies]
-nanopool-tls = { version = "0.1", features = [ "rustls-ring" ] }
+nanopool-tls = { version = "0.9", features = [ "rustls-ring" ] }
 tokio = { version = "1", features = [ "rt" ] }
 tokio-postgres = "0.7"
 ```

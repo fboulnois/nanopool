@@ -1,6 +1,6 @@
 [package]
 name = "nanopool-tls"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.85"
 authors = [ "fboulnois <fboulnois@users.noreply.github.com>" ]
@@ -10,7 +10,6 @@ categories = [ "database", "network-programming", "cryptography" ]
 readme = "README.md"
 repository = "https://github.com/fboulnois/nanopool"
 license = "MIT"
-publish = false
 
 [package.metadata.docs.rs]
 features = [ "rustls-ring" ]
