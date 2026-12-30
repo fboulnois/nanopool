@@ -12,6 +12,9 @@ repository = "https://github.com/fboulnois/nanopool"
 license = "MIT"
 publish = false
 
+[package.metadata.docs.rs]
+features = [ "rustls-ring" ]
+
 [features]
 native-tls = [ "dep:native-tls" ]
 rustls-ring = [ "_rustls", "tokio-rustls/ring" ]
