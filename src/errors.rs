@@ -2,6 +2,7 @@ use crate::pool::PoolMessage;
 
 /// Error handling for the pool
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PoolError {
     /// A database operation failed
     Database(tokio_postgres::Error),
