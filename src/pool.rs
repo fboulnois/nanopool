@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{
     Client as PgClient, Socket,
     tls::{MakeTlsConnect, TlsConnect},
@@ -12,14 +12,6 @@ use tokio_postgres::{
 pub use tokio_postgres::Config;
 
 use crate::errors::PoolError;
-
-/// Messages that can be sent to the pool
-pub enum PoolMessage {
-    /// Request a client from the pool
-    GetClient { response: oneshot::Sender<PgClient> },
-    /// Return a client to the pool
-    ReturnClient { client: Option<PgClient> },
-}
 
 /// A wrapper around the client that returns itself to the pool when dropped
 pub struct Client {
