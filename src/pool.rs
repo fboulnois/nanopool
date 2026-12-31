@@ -288,16 +288,17 @@ impl Pool {
 
     /// Initialize the pool and fill it with `size` connections
     async fn fill<T>(
-        config: Config,
+        mut config: Config,
         tls: T,
         size: usize,
         callback: Arc<Option<PoolFn>>,
     ) -> Result<Self, PoolError>
     where
-        T: MakeTlsConnect<Socket> + Clone,
+        T: MakeTlsConnect<Socket> + Clone + 'static,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
     {
         assert!(size > 0, "pool size must be greater than zero");
+        crate::tls::apply(&mut config, &tls);
         let mut idle = VecDeque::with_capacity(size);
         for _ in 0..size {
             idle.push_back(Self::connect(&config, tls.clone(), callback.clone()).await?);
@@ -534,5 +535,32 @@ mod tests {
         }
         let results = join.join_all().await;
         assert!(!results.is_empty());
+    }
+
+    #[cfg(feature = "_tls")]
+    #[tokio::test]
+    async fn test_pool_requires_tls() {
+        use std::error::Error;
+
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // simulate a server that does not support TLS
+        let server = async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_exact(&mut [0; 8]).await.unwrap();
+            stream.write_all(b"N").await.unwrap();
+        };
+        // verify that the connector's TLS requirement overrides the default sslmode
+        let conn = format!("postgresql://postgres@127.0.0.1:{port}/postgres");
+        let tls = crate::tls::configure(crate::tls::TlsMode::Require).unwrap();
+        let (pool, ()) = tokio::join!(Pool::new(conn, tls, 1), server);
+        let error = pool.err().unwrap();
+        let cause = error.source().and_then(Error::source).unwrap();
+        assert_eq!(cause.to_string(), "server does not support TLS");
     }
 }
