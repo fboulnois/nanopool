@@ -12,15 +12,16 @@ repository = "https://github.com/fboulnois/nanopool"
 license = "MIT"
 
 [features]
-native-tls = [ "dep:nanopool-tls", "nanopool-tls/native-tls" ]
-rustls-aws-lc-rs = [ "dep:nanopool-tls", "nanopool-tls/rustls-aws-lc-rs" ]
-rustls-ring = [ "dep:nanopool-tls", "nanopool-tls/rustls-ring" ]
+native-tls = [ "_tls", "nanopool-tls/native-tls" ]
+rustls-aws-lc-rs = [ "_tls", "nanopool-tls/rustls-aws-lc-rs" ]
+rustls-ring = [ "_tls", "nanopool-tls/rustls-ring" ]
 uuid = [ "tokio-postgres/with-uuid-1", "dep:uuid" ]
+# internal: enable `native-tls`, `rustls-ring` or `rustls-aws-lc-rs` instead
+_tls = [ "dep:nanopool-tls" ]
 
 [dependencies]
 nanopool-tls = { version = "0.9", path = "nanopool-tls", optional = true }
-tokio = { version = "1.55", features = [ "io-util", "rt", "sync" ] }
-tokio-native-tls = "0.3"
+tokio = { version = "1.55", features = [ "rt", "sync" ] }
 tokio-postgres = "0.7"
 uuid = { version = "1.26", optional = true }
 

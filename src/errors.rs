@@ -13,7 +13,8 @@ pub enum PoolError {
     /// A message could not be sent
     Send(Box<tokio::sync::mpsc::error::SendError<PoolMessage>>),
     /// A TLS error occurred
-    Tls(tokio_native_tls::native_tls::Error),
+    #[cfg(feature = "_tls")]
+    Tls(nanopool_tls::TlsError),
 }
 
 /// Convert `PoolError` to a string
@@ -22,6 +23,7 @@ impl std::fmt::Display for PoolError {
         match self {
             PoolError::Database(err) => std::fmt::Display::fmt(err, f),
             PoolError::Io(err) => std::fmt::Display::fmt(err, f),
+            #[cfg(feature = "_tls")]
             PoolError::Tls(err) => std::fmt::Display::fmt(err, f),
             PoolError::Recv(err) => std::fmt::Display::fmt(err, f),
             PoolError::Send(err) => std::fmt::Display::fmt(err, f),
@@ -35,6 +37,7 @@ impl std::error::Error for PoolError {
         match self {
             PoolError::Database(err) => Some(err),
             PoolError::Io(err) => Some(err),
+            #[cfg(feature = "_tls")]
             PoolError::Tls(err) => Some(err),
             PoolError::Recv(err) => Some(err),
             PoolError::Send(err) => Some(err),
@@ -70,9 +73,10 @@ impl From<tokio::sync::mpsc::error::SendError<PoolMessage>> for PoolError {
     }
 }
 
-/// Convert `native_tls::Error` to `PoolError`
-impl From<tokio_native_tls::native_tls::Error> for PoolError {
-    fn from(kind: tokio_native_tls::native_tls::Error) -> Self {
+/// Convert `TlsError` to `PoolError`
+#[cfg(feature = "_tls")]
+impl From<nanopool_tls::TlsError> for PoolError {
+    fn from(kind: nanopool_tls::TlsError) -> Self {
         PoolError::Tls(kind)
     }
 }
@@ -133,14 +137,13 @@ mod tests {
         assert_eq!(source.to_string(), message);
     }
 
+    #[cfg(feature = "_tls")]
     #[test]
     fn test_pool_error_tls() {
-        let tls_error = tokio_native_tls::native_tls::Identity::from_pkcs8(&[0xff], &[0xff])
-            .err()
-            .unwrap();
+        let tls_error = "allow".parse::<nanopool_tls::TlsMode>().unwrap_err();
         let error = PoolError::from(tls_error);
         let source = error.source().unwrap();
-        let message = "expected PKCS#8 PEM";
+        let message = "invalid TLS mode: \"allow\"";
         assert_eq!(error.to_string(), message);
         assert_eq!(source.to_string(), message);
     }

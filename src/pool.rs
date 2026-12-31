@@ -93,6 +93,7 @@ impl Pool {
     /// ```
     /// # use nanopool::pool::Pool;
     /// # use nanopool::tls;
+    /// # #[cfg(feature = "_tls")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// let tls = tls::configure(tls::TlsMode::Prefer)?;
     /// let secure_pool = Pool::new(
@@ -157,6 +158,7 @@ impl Pool {
     /// # use nanopool::pool::Config;
     /// # use nanopool::pool::Pool;
     /// # use nanopool::tls;
+    /// # #[cfg(feature = "_tls")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut config = Config::new();
     /// let config = config
@@ -233,6 +235,7 @@ impl Pool {
     /// ```
     /// # use nanopool::pool::{Config, Pool};
     /// # use nanopool::tls;
+    /// # #[cfg(feature = "_tls")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut config = Config::new();
     /// let config = config
@@ -396,7 +399,7 @@ mod tests {
 
     use super::*;
 
-    use crate::tls::{self, NoTls};
+    use crate::tls::NoTls;
 
     const CONNECTION_STRING: &str = "postgresql://postgres:postgres@localhost/postgres";
     const POOL_SIZE: usize = 4;
@@ -413,10 +416,11 @@ mod tests {
         assert_eq!(sum, 3);
     }
 
+    #[cfg(feature = "_tls")]
     #[ignore = "requires a database connection"]
     #[tokio::test]
     async fn test_pool_tls() {
-        let tls = tls::configure(tls::TlsMode::Prefer).unwrap();
+        let tls = crate::tls::configure(crate::tls::TlsMode::Prefer).unwrap();
         let pool = Pool::new(CONNECTION_STRING, tls, POOL_SIZE).await.unwrap();
         let client = pool.client().await.unwrap();
         let row = client.query_one("SELECT 1 + 2", &[]).await.unwrap();
