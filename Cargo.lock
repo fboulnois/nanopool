@@ -449,6 +449,7 @@ dependencies = [
 name = "nanopool"
 version = "1.3.0"
 dependencies = [
+ "nanopool-tls",
  "tokio",
  "tokio-native-tls",
  "tokio-postgres",
