@@ -124,7 +124,7 @@ impl Pool {
     /// `from_config_with_callback` instead.
     pub async fn new<T>(conn: impl Into<String>, tls: T, size: usize) -> Result<Self, PoolError>
     where
-        T: MakeTlsConnect<Socket> + Clone + Send + 'static,
+        T: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
@@ -193,7 +193,7 @@ impl Pool {
     /// established, use `from_config_with_callback` instead.
     pub async fn from_config<T>(config: Config, tls: T, size: usize) -> Result<Self, PoolError>
     where
-        T: MakeTlsConnect<Socket> + Clone + Send + 'static,
+        T: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
@@ -286,7 +286,7 @@ impl Pool {
         callback: PoolFn,
     ) -> Result<Self, PoolError>
     where
-        T: MakeTlsConnect<Socket> + Clone + Send + 'static,
+        T: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
