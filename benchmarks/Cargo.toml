@@ -1,0 +1,19 @@
+[package]
+name = "nanopool-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# allow benchmark dependencies to require a higher MSRV than the library
+[workspace]
+
+[[bench]]
+name = "pool"
+harness = false
+
+[dev-dependencies]
+criterion = { version = "0.8", features = ["async_tokio", "html_reports"] }
+deadpool-postgres = "0.15"
+nanopool = { path = ".." }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync"] }
