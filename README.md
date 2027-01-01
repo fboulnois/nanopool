@@ -18,7 +18,7 @@ nanopool = { version = "2.0", features = [ "rustls-ring" ] }
 2. Create and use a connection pool:
 
 ```rust
-use nanopool::{pool::Pool, tls};
+use nanopool::{Pool, tls};
 
 // create the pool with TLS support
 let tls = tls::configure(tls::TlsMode::Prefer).unwrap();
