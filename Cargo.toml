@@ -11,6 +11,9 @@ readme = "README.md"
 repository = "https://github.com/fboulnois/nanopool"
 license = "MIT"
 
+[package.metadata.docs.rs]
+features = [ "rustls-ring" ]
+
 [features]
 native-tls = [ "_tls", "nanopool-tls/native-tls" ]
 rustls-aws-lc-rs = [ "_tls", "nanopool-tls/rustls-aws-lc-rs" ]
