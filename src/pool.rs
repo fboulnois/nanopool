@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tokio_postgres::{
     Client as PgClient, Socket,
     tls::{MakeTlsConnect, TlsConnect},
@@ -13,24 +13,42 @@ pub use tokio_postgres::Config;
 
 use crate::errors::PoolError;
 
+/// Shared state for the pool and its clients
+struct Shared {
+    idle: Mutex<VecDeque<Box<PgClient>>>,
+    permits: Semaphore,
+}
+
+// the queue remains valid after a panic, so ignore mutex poisoning
+impl Shared {
+    fn pop(&self) -> Option<Box<PgClient>> {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        idle.pop_front()
+    }
+
+    fn push(&self, client: Box<PgClient>) {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        idle.push_back(client);
+    }
+}
+
 /// A wrapper around the client that returns itself to the pool when dropped
 pub struct Client {
-    inner: Option<PgClient>,
-    pool: Arc<Mutex<VecDeque<PgClient>>>,
-    _permit: OwnedSemaphorePermit,
+    inner: Option<Box<PgClient>>,
+    pool: Arc<Shared>,
 }
 
 impl std::ops::Deref for Client {
     type Target = PgClient;
 
     fn deref(&self) -> &Self::Target {
-        self.inner.as_ref().unwrap()
+        self.inner.as_deref().unwrap()
     }
 }
 
 impl std::ops::DerefMut for Client {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.inner.as_mut().unwrap()
+        self.inner.as_deref_mut().unwrap()
     }
 }
 
@@ -38,9 +56,8 @@ impl std::ops::DerefMut for Client {
 impl Drop for Client {
     fn drop(&mut self) {
         if let Some(client) = self.inner.take() {
-            // drop must not panic: recover a valid queue from a poisoned lock
-            let mut idle = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
-            idle.push_back(client);
+            self.pool.push(client);
+            self.pool.permits.add_permits(1);
         }
     }
 }
@@ -51,8 +68,7 @@ type PoolFn = Box<dyn Fn(Result<(), PoolError>) + Send + Sync + 'static>;
 /// A connection pool for PostgreSQL clients
 #[derive(Clone)]
 pub struct Pool {
-    idle: Arc<Mutex<VecDeque<PgClient>>>,
-    permits: Arc<Semaphore>,
+    shared: Arc<Shared>,
 }
 
 impl Pool {
@@ -295,9 +311,12 @@ impl Pool {
         for _ in 0..size {
             idle.push_back(Self::connect(&config, tls.clone(), callback.clone()).await?);
         }
+        let shared = Shared {
+            idle: Mutex::new(idle),
+            permits: Semaphore::new(size),
+        };
         Ok(Self {
-            idle: Arc::new(Mutex::new(idle)),
-            permits: Arc::new(Semaphore::new(size)),
+            shared: Arc::new(shared),
         })
     }
 
@@ -306,7 +325,7 @@ impl Pool {
         config: &Config,
         tls: T,
         handler: Arc<Option<PoolFn>>,
-    ) -> Result<PgClient, PoolError>
+    ) -> Result<Box<PgClient>, PoolError>
     where
         T: MakeTlsConnect<Socket>,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
@@ -319,7 +338,7 @@ impl Pool {
                 handler(result);
             }
         });
-        Ok(client)
+        Ok(Box::new(client))
     }
 
     /// Acquire a client from the pool
@@ -366,22 +385,21 @@ impl Pool {
     /// the pool's capacity.
     pub async fn client(&self) -> Result<Client, PoolError> {
         let permit = self
+            .shared
             .permits
-            .clone()
-            .acquire_owned()
+            .acquire()
             .await
             .expect("pool semaphore should never be closed");
         // dropped clients return to the pool before releasing their permits
         let client = self
-            .idle
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
+            .shared
+            .pop()
             .expect("an idle client should always be available");
+        // delegate permit release to Client::drop
+        permit.forget();
         Ok(Client {
             inner: Some(client),
-            pool: self.idle.clone(),
-            _permit: permit,
+            pool: self.shared.clone(),
         })
     }
 }
