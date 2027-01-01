@@ -66,6 +66,10 @@ The pool enforces the mode: with `Require`, `VerifyCa` or `VerifyFull`, connecti
 
 - `uuid`: Enables support for UUIDs so they can be used in and returned from queries. This feature depends on the `uuid` crate. These can then be used from your code with `nanopool::uuid::Uuid`.
 
+## Benchmarks
+
+In the single-task benchmark, `nanopool` handles **more than twice as many checkouts per second as `deadpool-postgres`** and **over 300 times as many as `sqlx`**. See the [benchmarks](https://github.com/fboulnois/nanopool/blob/main/benchmarks/README.md) for the full results and how to run them.
+
 ## Development
 
 ### Building
