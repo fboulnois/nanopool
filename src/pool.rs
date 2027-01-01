@@ -67,8 +67,8 @@ impl Drop for Client {
     }
 }
 
-/// A callback function that is invoked when a connection error occurs
-type PoolFn = Box<dyn Fn(Result<(), PoolError>) + Send + Sync + 'static>;
+/// A callback function that is invoked when an established connection ends
+type PoolFn = dyn Fn(Result<(), PoolError>) + Send + Sync;
 
 /// A connection pool for PostgreSQL clients
 #[derive(Clone)]
@@ -203,15 +203,15 @@ impl Pool {
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
     {
-        Self::fill(config, tls, size, Arc::new(None)).await
+        Self::fill(config, tls, size, None).await
     }
 
     /// Create a new connection pool from a configuration with a callback
     ///
     /// This method creates a new PostgreSQL connection pool with the specified
     /// TLS configuration and number of connections. It creates the connections
-    /// immediately and invokes the callback function when a connection error
-    /// occurs after a connection is established.
+    /// immediately and invokes the callback function when an established
+    /// connection ends.
     ///
     /// # Examples
     ///
@@ -280,15 +280,17 @@ impl Pool {
     ///
     /// # Notes
     ///
-    /// The callback function is invoked when a connection error occurs after
-    /// the connection is established. The callback function is passed a
-    /// `Result` that is `Ok(())` if the connection is successful and `Err` if
-    /// an error occurs.
+    /// The callback is invoked once for each established connection, including
+    /// replacement connections. It receives `Ok(())` if the connection shuts
+    /// down cleanly and `Err` if it ends with an error.
+    ///
+    /// If a connection cannot be established, the error is returned directly by
+    /// this method or by [`Pool::client`] without invoking the callback.
     pub async fn from_config_with_callback<T>(
         config: Config,
         tls: T,
         size: usize,
-        callback: PoolFn,
+        callback: Box<PoolFn>,
     ) -> Result<Self, PoolError>
     where
         T: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
@@ -296,7 +298,7 @@ impl Pool {
         <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
         <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
     {
-        Self::fill(config, tls, size, Arc::new(Some(callback))).await
+        Self::fill(config, tls, size, Some(callback.into())).await
     }
 
     /// Initialize the pool and fill it with `size` connections
@@ -304,7 +306,7 @@ impl Pool {
         mut config: Config,
         tls: T,
         size: usize,
-        callback: Arc<Option<PoolFn>>,
+        callback: Option<Arc<PoolFn>>,
     ) -> Result<Self, PoolError>
     where
         T: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
@@ -335,7 +337,7 @@ impl Pool {
     async fn connect<T>(
         config: Config,
         tls: T,
-        handler: Arc<Option<PoolFn>>,
+        handler: Option<Arc<PoolFn>>,
     ) -> Result<Box<PgClient>, PoolError>
     where
         T: MakeTlsConnect<Socket>,
@@ -344,8 +346,8 @@ impl Pool {
         let (client, connection) = config.connect(tls).await?;
         tokio::spawn(async move {
             let result = connection.await.map_err(PoolError::from);
-            // callback is only invoked if an error occurs _after_ the connection is established
-            if let Some(handler) = handler.as_ref() {
+            // callback is invoked only when an established connection ends
+            if let Some(handler) = handler {
                 handler(result);
             }
         });
