@@ -505,19 +505,22 @@ mod tests {
             .host("localhost")
             .dbname("postgres")
             .clone();
-        let pool = Pool::from_config_with_callback(
-            config,
-            NoTls,
-            POOL_SIZE,
-            Box::new(|result| {
-                assert!(result.is_err());
-            }),
-        )
-        .await
-        .unwrap();
+
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let callback = Box::new(move |result| sender.send(result).unwrap());
+        let pool = Pool::from_config_with_callback(config, NoTls, 2, callback)
+            .await
+            .unwrap();
         let client = pool.client().await.unwrap();
         let _ = client.execute(TERMINATE, &[]).await;
         assert!(client.query_one("SELECT 1 + 2", &[]).await.is_err());
+        assert!(client.is_closed());
+        drop(client);
+        drop(pool);
+
+        assert!(receiver.recv().await.unwrap().is_err());
+        assert!(receiver.recv().await.unwrap().is_ok());
+        assert!(receiver.recv().await.is_none());
     }
 
     #[ignore = "requires a database connection"]
