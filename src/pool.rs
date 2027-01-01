@@ -1,5 +1,6 @@
 use std::{
     collections::VecDeque,
+    pin::Pin,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -12,6 +13,9 @@ use tokio_postgres::{
 pub use tokio_postgres::Config;
 
 use crate::errors::PoolError;
+
+/// A future that opens a new connection
+type Connect = Pin<Box<dyn Future<Output = Result<Box<PgClient>, PoolError>> + Send>>;
 
 /// Shared state for the pool and its clients
 struct Shared {
@@ -302,14 +306,19 @@ impl Pool {
         callback: Arc<Option<PoolFn>>,
     ) -> Result<Self, PoolError>
     where
-        T: MakeTlsConnect<Socket> + Clone + 'static,
+        T: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
         <T as MakeTlsConnect<Socket>>::Stream: Send + 'static,
+        <T as MakeTlsConnect<Socket>>::TlsConnect: Send,
+        <<T as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
     {
         assert!(size > 0, "pool size must be greater than zero");
         crate::tls::apply(&mut config, &tls);
+        let connect = move || -> Connect {
+            Box::pin(Self::connect(config.clone(), tls.clone(), callback.clone()))
+        };
         let mut idle = VecDeque::with_capacity(size);
         for _ in 0..size {
-            idle.push_back(Self::connect(&config, tls.clone(), callback.clone()).await?);
+            idle.push_back(connect().await?);
         }
         let shared = Shared {
             idle: Mutex::new(idle),
@@ -322,7 +331,7 @@ impl Pool {
 
     /// Create a new connection
     async fn connect<T>(
-        config: &Config,
+        config: Config,
         tls: T,
         handler: Arc<Option<PoolFn>>,
     ) -> Result<Box<PgClient>, PoolError>
