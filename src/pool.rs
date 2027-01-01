@@ -21,6 +21,7 @@ type Connect = Pin<Box<dyn Future<Output = Result<Box<PgClient>, PoolError>> + S
 struct Shared {
     idle: Mutex<VecDeque<Box<PgClient>>>,
     permits: Semaphore,
+    connect: Box<dyn Fn() -> Connect + Send + Sync>,
 }
 
 // the queue remains valid after a panic, so ignore mutex poisoning
@@ -323,6 +324,7 @@ impl Pool {
         let shared = Shared {
             idle: Mutex::new(idle),
             permits: Semaphore::new(size),
+            connect: Box::new(connect),
         };
         Ok(Self {
             shared: Arc::new(shared),
@@ -352,9 +354,10 @@ impl Pool {
 
     /// Acquire a client from the pool
     ///
-    /// This method obtains a connection from the pool or waits until one
-    /// becomes available. The returned `Client` automatically returns the
-    /// underlying PostgreSQL connection to the pool when dropped.
+    /// This method obtains a connection from the pool, waiting if necessary.
+    /// Closed connections are automatically replaced as needed.
+    ///
+    /// Dropping the `Client` returns the connection to the pool.
     ///
     /// # Examples
     ///
@@ -377,8 +380,7 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// This method currently returns no errors. The `Result` return type is
-    /// retained for API compatibility.
+    /// Returns a `PoolError` if a replacement connection cannot be opened.
     ///
     /// # Panics
     ///
@@ -387,11 +389,11 @@ impl Pool {
     ///
     /// # Notes
     ///
-    /// The returned `Client` implements `Drop` to automatically return the
-    /// connection to the pool, so there's no need to explicitly release it.
+    /// Waiters are queued in FIFO order. Failed or cancelled checkouts do not
+    /// reduce the pool's capacity.
     ///
-    /// Waiters are queued in FIFO order. Cancelling a wait does not reduce
-    /// the pool's capacity.
+    /// Connection checks do not require a round trip to the server. A query may
+    /// still fail if the server has recently closed the connection.
     pub async fn client(&self) -> Result<Client, PoolError> {
         let permit = self
             .shared
@@ -399,11 +401,14 @@ impl Pool {
             .acquire()
             .await
             .expect("pool semaphore should never be closed");
-        // dropped clients return to the pool before releasing their permits
-        let client = self
-            .shared
-            .pop()
-            .expect("an idle client should always be available");
+        // reuse an idle client or open a new connection
+        let client = loop {
+            match self.shared.pop() {
+                Some(client) if client.is_closed() => continue,
+                Some(client) => break client,
+                None => break (self.shared.connect)().await?,
+            }
+        };
         // delegate permit release to Client::drop
         permit.forget();
         Ok(Client {
@@ -423,6 +428,7 @@ mod tests {
 
     const CONNECTION_STRING: &str = "postgresql://postgres:postgres@localhost/postgres";
     const POOL_SIZE: usize = 4;
+    const TERMINATE: &str = "SELECT pg_terminate_backend(pg_backend_pid())";
 
     #[ignore = "requires a database connection"]
     #[tokio::test]
@@ -468,9 +474,7 @@ mod tests {
             .await
             .unwrap();
         let client = pool.client().await.unwrap();
-        let _ = client
-            .execute("SELECT pg_terminate_backend(pg_backend_pid())", &[])
-            .await;
+        let _ = client.execute(TERMINATE, &[]).await;
         assert!(client.query_one("SELECT 1 + 2", &[]).await.is_err());
     }
 
@@ -512,9 +516,7 @@ mod tests {
         .await
         .unwrap();
         let client = pool.client().await.unwrap();
-        let _ = client
-            .execute("SELECT pg_terminate_backend(pg_backend_pid())", &[])
-            .await;
+        let _ = client.execute(TERMINATE, &[]).await;
         assert!(client.query_one("SELECT 1 + 2", &[]).await.is_err());
     }
 
@@ -581,5 +583,59 @@ mod tests {
         let error = pool.err().unwrap();
         let cause = error.source().and_then(Error::source).unwrap();
         assert_eq!(cause.to_string(), "server does not support TLS");
+    }
+
+    #[ignore = "requires a database connection"]
+    #[tokio::test]
+    async fn test_pool_skips_closed_clients() {
+        let pool = Pool::new(CONNECTION_STRING, NoTls, 2).await.unwrap();
+        let closed = pool.client().await.unwrap();
+        let open = pool.client().await.unwrap();
+        let sql = "SELECT pg_backend_pid()";
+        let pid: i32 = open.query_one(sql, &[]).await.unwrap().get(0);
+
+        let _ = closed.execute(TERMINATE, &[]).await;
+        assert!(closed.query_one(sql, &[]).await.is_err());
+        assert!(closed.is_closed());
+        drop(closed);
+        drop(open);
+
+        let client = pool.client().await.unwrap();
+        assert_eq!(pid, client.query_one(sql, &[]).await.unwrap().get(0));
+    }
+
+    #[ignore = "requires a database connection"]
+    #[tokio::test]
+    async fn test_pool_replaces_closed_clients() {
+        let pool = Pool::new(CONNECTION_STRING, NoTls, 1).await.unwrap();
+        let sql = "SELECT 1 + 2";
+        for _ in 0..2 {
+            let client = pool.client().await.unwrap();
+            let _ = client.execute(TERMINATE, &[]).await;
+            assert!(client.query_one(sql, &[]).await.is_err());
+            assert!(client.is_closed());
+            drop(client);
+
+            let replacement = pool.client().await.unwrap();
+            assert_eq!(pool.shared.permits.available_permits(), 0);
+            let sum: i32 = replacement.query_one(sql, &[]).await.unwrap().get(0);
+            assert_eq!(sum, 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_pool_releases_permit_on_error() {
+        let shared = Shared {
+            idle: Mutex::new(VecDeque::new()),
+            permits: Semaphore::new(1),
+            connect: Box::new(|| {
+                Box::pin(async { Err("invalid".parse::<Config>().unwrap_err().into()) })
+            }),
+        };
+        let pool = Pool {
+            shared: Arc::new(shared),
+        };
+        assert!(pool.client().await.is_err());
+        assert_eq!(pool.shared.permits.available_permits(), 1);
     }
 }

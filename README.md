@@ -4,7 +4,7 @@ A fast and tiny asynchronous database pool for PostgreSQL.
 
 Nanopool is designed to be easy to use, with a simple API and minimal configuration. It builds on the Tokio ecosystem to minimize non-Tokio dependencies and supports only PostgreSQL to keep the implementation small and focused.
 
-The pool uses a Tokio semaphore and a queue of idle connections for fast, concurrent access. Connections are reused without a round trip to the database. Database operations are handled by `tokio-postgres`, with TLS support provided by `nanopool-tls` through either `native-tls` or `rustls`. Optional features like `uuid` can be enabled as needed.
+The pool uses a Tokio semaphore and a queue of idle connections for fast, concurrent access. Connections are reused without a round trip to the database, and closed connections are automatically replaced. Database operations are handled by `tokio-postgres`, with TLS support provided by `nanopool-tls` through either `native-tls` or `rustls`. Optional features like `uuid` can be enabled as needed.
 
 ## Usage
 
