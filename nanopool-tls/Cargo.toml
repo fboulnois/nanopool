@@ -1,6 +1,6 @@
 [package]
 name = "nanopool-tls"
-version = "0.9.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 authors = [ "fboulnois <fboulnois@users.noreply.github.com>" ]

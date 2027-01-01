@@ -23,7 +23,7 @@ uuid = [ "tokio-postgres/with-uuid-1", "dep:uuid" ]
 _tls = [ "dep:nanopool-tls" ]
 
 [dependencies]
-nanopool-tls = { version = "0.9", path = "nanopool-tls", optional = true }
+nanopool-tls = { version = "1.0", path = "nanopool-tls", optional = true }
 tokio = { version = "1.55", features = [ "rt", "sync" ] }
 tokio-postgres = "0.7"
 uuid = { version = "1.26", optional = true }
